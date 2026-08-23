@@ -1,6 +1,7 @@
 import type { ConfigSchema, Environment, IInkdropPlugin } from '@inkdropapp/types'
 import type { EditorView } from '@codemirror/view'
 import { CompositeDisposable } from 'event-kit'
+import { actions } from 'inkdrop'
 import { formatMarkdown } from './format'
 
 const CONFIG_NAME_SPACE = 'inkdrop-prettier'
@@ -10,7 +11,11 @@ const CONFIG_KEY_ON_SAVE = 'onSave'
  * Format the whole document in `view`, keeping the caret on the same character.
  * Resolves to `true` if the document was changed.
  */
-async function formatEditor(view: EditorView, tabWidth: number): Promise<boolean> {
+async function formatEditor(
+  view: EditorView,
+  tabWidth: number,
+  env: Environment,
+): Promise<boolean> {
   const before = view.state.doc.toString()
   const cursor = view.state.selection.main.head
   const { formatted, cursorOffset } = await formatMarkdown(before, cursor, tabWidth)
@@ -23,6 +28,11 @@ async function formatEditor(view: EditorView, tabWidth: number): Promise<boolean
     selection: { anchor: cursorOffset },
     scrollIntoView: true,
   })
+  // The core save reads the body from the store, which only picks up editor
+  // changes after a debounce; push it synchronously so an immediate save
+  // (or note switch) persists the formatted text.
+  env.store.dispatch(actions.editingNote.update({ body: formatted }))
+  env.store.dispatch(actions.editor.change(true))
   return true
 }
 
@@ -45,7 +55,7 @@ class PrettierPlugin implements IInkdropPlugin {
       if (!view) return false
       const tabWidth = env.config.get<number>('editor.indentUnit') ?? 2
       try {
-        return await formatEditor(view, tabWidth)
+        return await formatEditor(view, tabWidth, env)
       } catch (e) {
         env.notifications.addError('Prettier: failed to format note', {
           detail: e instanceof Error ? e.message : String(e),
