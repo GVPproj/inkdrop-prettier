@@ -1,6 +1,6 @@
 # Implementation plan: inkdrop-prettier for Inkdrop 6
 
-Status: agreed 2026-08-23. Steps 1, 2, 4, 5 done on branch `inkdrop-6`; step 3 done 2026-08-23 (persist test passed after the pre-save-hook fix, see Handoff); 6–7 not started.
+Status: agreed 2026-08-23. Steps 1, 2, 4, 5 done on branch `inkdrop-6`; step 3 done 2026-08-23 (persist test passed after the pre-save-hook fix, see Handoff); step 6 branch prepared (PR not yet opened); 7 not started.
 Vocabulary: see [CONTEXT.md](./CONTEXT.md).
 
 ## Goal
@@ -66,7 +66,8 @@ Environment already checked: Node 24.11, `ipm` 1.3.2, Inkdrop 6 installed.
 - [x] CHANGELOG entry / release notes for 2.0.0.
 
 ### 6. Upstream PR
-- [ ] Branch from `upstream/master`, cherry-pick the port, open PR on `yaeda/inkdrop-prettier` linking issue #4 and the v6 migration guide.
+- [x] Local branch `upstream-v6` (one squashed commit on `upstream/master`; package name `prettier`, yaeda repo URL, no fork docs). Prepared 2026-08-23.
+- [ ] **User:** push `upstream-v6` to the GVPproj fork and open the PR on `yaeda/inkdrop-prettier` (links issue #4 and the v6 migration guide).
 
 ### 7. Publish (manual)
 - [ ] **User:** create API keys at my.inkdrop.app and run `ipm configure`.
