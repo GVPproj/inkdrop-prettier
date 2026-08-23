@@ -42,6 +42,12 @@ default: `true`
 Note: the setting key is `inkdrop-prettier.onSave`; a value set for the old
 `prettier.onSave` key is not carried over.
 
+Implementation note: formatting runs inside Inkdrop's pre-save callback
+(`actions.editor.setBeforeSaveCallback`) so the formatted text is what gets
+written to the database. That callback is an internal, undocumented API; if a
+future Inkdrop release changes it, Format on Save may stop working while
+`prettier:format` keeps working.
+
 ## Formatting options
 
 Prettier runs with `parser: "markdown"`, `proseWrap: "preserve"` and
