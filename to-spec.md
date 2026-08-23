@@ -1,0 +1,79 @@
+# Implementation plan: inkdrop-prettier for Inkdrop 6
+
+Status: agreed 2026-08-23, not started.
+Vocabulary: see [CONTEXT.md](./CONTEXT.md).
+
+## Goal
+
+Make the plugin work on Inkdrop 6, prove it locally, then (1) PR the fix to
+upstream `yaeda/inkdrop-prettier` and (2) publish this fork to the registry as
+`inkdrop-prettier`.
+
+## Why it broke
+
+- `engines.inkdrop: ^4.x` — Inkdrop 6 refuses to load it.
+- Inkdrop 6 replaced CodeMirror 5 with CodeMirror 6. `inkdrop.getActiveEditor()`
+  now returns a CM6 `EditorView`; there is no `.cm` object, so every `cm.*` call
+  in `lib/inkdrop-prettier.js` fails.
+- Prettier 2 as a runtime dep tripped Inkdrop's CSP (`unsafe-eval`, upstream
+  issue #4) from 2.4 onward.
+
+Sources: developers.inkdrop.app/appendix/plugin-migration-from-v5-to-v6,
+github.com/inkdropapp/types, github.com/ejqs/inkdrop6-prettier (reference port).
+
+## Decisions
+
+| # | Decision |
+|---|---|
+| 1 | Official `ipm init` scaffold: TypeScript `src/` → tsdown → CommonJS `lib/`. `engines.inkdrop: "^6.0.0"`. Use `activate(env)`, not the `inkdrop` global. |
+| 2 | Prettier 3 via `prettier/standalone` + `prettier/plugins/markdown`, bundled into `lib/` (no runtime deps). `formatWithCursor` is async. |
+| 3 | Editor I/O is CM6 offsets: read `view.state.doc.toString()` and `view.state.selection.main.head`; write with `view.dispatch({ changes: {from: 0, to: doc.length, insert}, selection: {anchor}, scrollIntoView: true })`. Delete `pos2offset` / `offset2pos`. |
+| 4 | Format on Save = explicit `core:save-note` only, registered as a second handler on `document.body` (no pre-save hook exists in v6). |
+| 5 | Prettier options: `parser: "markdown"`, `proseWrap: "preserve"` (hardcoded — could become a setting later), `tabWidth` from `editor.indentUnit`. Only plugin setting: `onSave` (boolean, default true). |
+| 6 | Keep the `actions.editingNote.update` / `actions.editor.change` dispatch only if the persist test (step 3) shows it's needed. |
+| 7 | Small unit test on the pure format core; CI runs it on push. `release.yml` stays. Publishing is manual. |
+| 8 | Registry name `inkdrop-prettier`. README credits ejqs for the CM6 approach and notes: prefer `prettier` if it ever gets a v6 release. |
+
+## Steps
+
+### 1. Scaffold and port
+- [ ] `ipm init` into a scratch dir; copy its `package.json` scripts, `tsdown.config.ts`, `tsconfig.json` here. Keep `name: inkdrop-prettier`, `repository`, `license`, `version` (bump to `2.0.0` — breaking: drops v4/v5).
+- [ ] `src/index.ts`: `config`, `activate(env)`, `deactivate`, `format(view, opts)`.
+  Split the pure part — `formatMarkdown(text, cursorOffset, tabWidth) → { formatted, cursorOffset }` — into `src/format.ts` so it's testable without Inkdrop.
+- [ ] tsdown: `format: ['cjs']`, never bundle `inkdrop` and `@codemirror/*`; bundle prettier standalone + markdown plugin.
+- [ ] `files` allowlist in `package.json` (`lib`, `README.md`, `LICENSE.md`); `prepublishOnly: npm run build`.
+- [ ] Delete `lib/inkdrop-prettier.js`, `yarn.lock`; switch to npm.
+- [ ] `npm run build` produces `lib/index.js`.
+
+### 2. Link locally
+Environment already checked: Node 24.11, `ipm` 1.3.2, Inkdrop 6 installed.
+- [ ] Remove the stale `~/Library/Application Support/inkdrop/packages/prettier` (old plugin; it would register the same `prettier:format` command).
+- [ ] `ipm link --dev`, restart Inkdrop in dev mode.
+
+### 3. Manual verification (user runs in Inkdrop)
+- [ ] `prettier:format` on a note with a ragged table + mixed list markers: table aligns, caret stays on the same character, viewport doesn't jump to top.
+- [ ] Cmd+S formats; typing normally (autosave) does not.
+- [ ] Persist test for decision 6: with the dispatch removed, format → Cmd+S → switch note → switch back → formatted text is what's stored. If not, restore the dispatch.
+- [ ] Dev console shows no CSP / `unsafe-eval` errors.
+- [ ] Toggle `onSave` off in preferences → Cmd+S no longer formats.
+
+### 4. Tests and CI
+- [ ] `src/format.test.ts` (node test runner or vitest, whichever the scaffold favours): table alignment, list normalisation, cursor offset preserved inside and after a reflowed region, empty document.
+- [ ] `.github/workflows/ci.yml`: install, build, test on push/PR.
+
+### 5. Docs
+- [ ] README: install (`ipm install inkdrop-prettier`), settings, command, "why a fork", credit ejqs, note re. upstream `prettier`, note that `proseWrap` is fixed to preserve for now.
+- [ ] CHANGELOG entry / release notes for 2.0.0.
+
+### 6. Upstream PR
+- [ ] Branch from `upstream/master`, cherry-pick the port, open PR on `yaeda/inkdrop-prettier` linking issue #4 and the v6 migration guide.
+
+### 7. Publish (manual)
+- [ ] **User:** create API keys at my.inkdrop.app and run `ipm configure`.
+- [ ] `ipm publish --dry-run`, then `ipm publish`; `git push --follow-tags`.
+- [ ] Verify https://my.inkdrop.app/plugins/inkdrop-prettier and `ipm install inkdrop-prettier` on a clean Inkdrop.
+
+## Out of scope
+- Exposing `proseWrap` / `printWidth` as settings (noted for later).
+- Formatting on autosave or blur.
+- Automated publishing from CI.
