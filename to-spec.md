@@ -30,14 +30,14 @@ github.com/inkdropapp/types, github.com/ejqs/inkdrop6-prettier (reference port).
 | 3 | Editor I/O is CM6 offsets: read `view.state.doc.toString()` and `view.state.selection.main.head`; write with `view.dispatch({ changes: {from: 0, to: doc.length, insert}, selection: {anchor}, scrollIntoView: true })`. Delete `pos2offset` / `offset2pos`. |
 | 4 | Format on Save = explicit `core:save-note` only, registered as a second handler on `document.body` (no pre-save hook exists in v6). |
 | 5 | Prettier options: `parser: "markdown"`, `proseWrap: "preserve"` (hardcoded — could become a setting later), `tabWidth` from `editor.indentUnit`. Only plugin setting: `onSave` (boolean, default true). |
-| 6 | Keep the `actions.editingNote.update` / `actions.editor.change` dispatch only if the persist test (step 3) shows it's needed. |
+| 6 | Keep the `actions.editingNote.update` / `actions.editor.change` dispatch only if the persist test (step 3) shows it's needed. **Currently removed, unverified.** Note: Prettier 3 is async, so Cmd+S persists the unformatted body first and the formatted text relies on the next autosave — this is what the persist test checks. |
 | 7 | Small unit test on the pure format core; CI runs it on push. `release.yml` stays. Publishing is manual. |
 | 8 | Registry name `inkdrop-prettier`. README credits ejqs for the CM6 approach and notes: prefer `prettier` if it ever gets a v6 release. |
 
 ## Steps
 
 ### 1. Scaffold and port
-- [x] `ipm init` into a scratch dir; copy its `package.json` scripts, `tsdown.config.ts`, `tsconfig.json` here. Keep `name: inkdrop-prettier`, `repository`, `license`, `version` (bump to `2.0.0` — breaking: drops v4/v5).
+- [x] `ipm init` into a scratch dir; copy its `package.json` scripts, `tsdown.config.ts`, `tsconfig.json` here. (Config landed as `tsdown.config.mjs` — the scaffold ships `.js`, `.mjs` avoids Node's module-type warning.) Keep `name: inkdrop-prettier`, `repository`, `license`, `version` (bump to `2.0.0` — breaking: drops v4/v5).
 - [x] `src/index.ts`: `config`, `activate(env)`, `deactivate`, `format(view, opts)`.
   Split the pure part — `formatMarkdown(text, cursorOffset, tabWidth) → { formatted, cursorOffset }` — into `src/format.ts` so it's testable without Inkdrop.
 - [x] tsdown: `format: ['cjs']`, never bundle `inkdrop` and `@codemirror/*`; bundle prettier standalone + markdown plugin.
@@ -51,14 +51,14 @@ Environment already checked: Node 24.11, `ipm` 1.3.2, Inkdrop 6 installed.
 - [x] `ipm link --dev`, restart Inkdrop in dev mode. (Linked via manual symlink into `dev/packages`; `ipm link` needs an interactive access token.)
 
 ### 3. Manual verification (user runs in Inkdrop)
-- [ ] `prettier:format` on a note with a ragged table + mixed list markers: table aligns, caret stays on the same character, viewport doesn't jump to top.
+- [ ] `prettier:format` on a note with a ragged table + a `*` list: table aligns, `*` becomes `-`, caret stays on the same character, viewport doesn't jump to top. (Mixed markers `*`/`+`/`-` are *separate* lists under CommonMark, so Prettier keeps them apart — not a bug.)
 - [ ] Cmd+S formats; typing normally (autosave) does not.
 - [ ] Persist test for decision 6: with the dispatch removed, format → Cmd+S → switch note → switch back → formatted text is what's stored. If not, restore the dispatch.
 - [ ] Dev console shows no CSP / `unsafe-eval` errors.
 - [ ] Toggle `onSave` off in preferences → Cmd+S no longer formats.
 
 ### 4. Tests and CI
-- [x] `src/format.test.ts` (node test runner or vitest, whichever the scaffold favours): table alignment, list normalisation, cursor offset preserved inside and after a reflowed region, empty document.
+- [x] `src/format.test.ts` (node test runner or vitest, whichever the scaffold favours): table alignment, list normalisation, cursor offset preserved inside and after a reflowed region, empty document (Prettier returns cursor `-1` here; `formatMarkdown` clamps it). Also: `proseWrap` preserved.
 - [x] `.github/workflows/ci.yml`: install, build, test on push/PR.
 
 ### 5. Docs
