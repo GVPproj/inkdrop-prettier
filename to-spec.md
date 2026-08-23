@@ -28,9 +28,9 @@ github.com/inkdropapp/types, github.com/ejqs/inkdrop6-prettier (reference port).
 | 1 | Official `ipm init` scaffold: TypeScript `src/` → tsdown → CommonJS `lib/`. `engines.inkdrop: "^6.0.0"`. Use `activate(env)`, not the `inkdrop` global. |
 | 2 | Prettier 3 via `prettier/standalone` + `prettier/plugins/markdown`, bundled into `lib/` (no runtime deps). `formatWithCursor` is async. |
 | 3 | Editor I/O is CM6 offsets: read `view.state.doc.toString()` and `view.state.selection.main.head`; write with `view.dispatch({ changes: {from: 0, to: doc.length, insert}, selection: {anchor}, scrollIntoView: true })`. Delete `pos2offset` / `offset2pos`. |
-| 4 | Format on Save = explicit `core:save-note` only, registered as a second handler on `document.body` (no pre-save hook exists in v6). |
+| 4 | Format on Save = explicit `core:save-note` only. Implemented via the core's (undocumented) pre-save hook `actions.editor.setBeforeSaveCallback`, which the `editor.save` thunk awaits *before* reading the body. It is a single slot also used by the core preview, so we wrap the existing callback (re-wrapping via `store.subscribe` if the core resets it) and restore it on deactivate. A `core:save-note` handler sets a flag so the hook formats only on explicit saves, not on autosave / note switch. |
 | 5 | Prettier options: `parser: "markdown"`, `proseWrap: "preserve"` (hardcoded — could become a setting later), `tabWidth` from `editor.indentUnit`. Only plugin setting: `onSave` (boolean, default true). |
-| 6 | Keep the store dispatch (`actions.editingNote.update({ body })` + `actions.editor.change(true)`) after the CM6 change, *and* re-dispatch `core:save-note` once from the save handler (guarded by `resaving`). Re-save alone was tested 2026-08-23 and still lost formatting on an immediate note switch — the core save reads the body from the store, which lags the editor. **Store dispatch added 2026-08-23, persist test pending re-run.** |
+| 6 | Keep the store dispatch (`actions.editingNote.update({ body })` + `actions.editor.change(true)`) after the CM6 change so the save thunk sees the formatted body immediately. No re-save needed now that formatting runs inside the pre-save hook (decision 4). **Persist test pending re-run.** |
 | 7 | Small unit test on the pure format core; CI runs it on push. `release.yml` stays. Publishing is manual. |
 | 8 | Registry name `inkdrop-prettier`. README credits ejqs for the CM6 approach and notes: prefer `prettier` if it ever gets a v6 release. |
 
@@ -83,14 +83,24 @@ formatting, it persists. Diagnosis: `formatWithCursor` is async, so our
 already persisted the unformatted body; the change only reaches the store via
 autosave, which a fast note switch can pre-empt.
 
-2026-08-23: option 2 alone (re-dispatch `core:save-note` with a `resaving`
-flag) was tried and still lost formatting on edit → Cmd+S (vim insert mode) →
-immediate switch. Option 1 added on top: `formatEditor` now also dispatches
-`actions.editingNote.update({ body })` + `actions.editor.change(true)` right
-after the CM6 change, so the store has the formatted body before the re-save
-or a note switch reads it. Both stay in place.
+2026-08-23: options 1 and 2 both failed when the note had a pending edit
+before Cmd+S. Root cause, from the bundled `editor.save` thunk (extracted
+`app.asar`, `use-dispatch-*.js`): a save while one is in flight for the same
+note is dropped (`editor.savingNoteId` guard), and `EDITOR_SAVE_SUCCESS` of
+the *first* save clears `editor.changed` — wiping the dirty flag our late
+update had set, so the note switch saved nothing.
 
-Next: **user re-runs the persist test** (step 3) in Inkdrop, then ship 6–7.
+Real fix: the same thunk does `await editor.beforeSaveCallback?.()` before it
+reads `editingNote.body`. `src/index.ts` now wraps that callback (set via
+`actions.editor.setBeforeSaveCallback`) and runs the format inside it, gated
+on a flag set by our `core:save-note` handler (read after a microtask so
+handler order doesn't matter). The formatted body is therefore what the core
+save writes; no second save. Caveat: this hook is not in `@inkdropapp/types`
+— note it in the README/PR as an internal API.
+
+Next: **user re-runs the persist test** (step 3) in Inkdrop — including:
+edit → Cmd+S → switch immediately; Cmd+S on a clean unformatted note; typing
+and autosave / note switch must *not* format; `onSave` off. Then ship 6–7.
 
 Also still open: the "Format on Save" handler runs in parallel with core save
 regardless; this is inherent to v6 (no pre-save hook) and the fix above only

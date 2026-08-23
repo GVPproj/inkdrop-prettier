@@ -7,6 +7,8 @@ import { formatMarkdown } from './format'
 const CONFIG_NAME_SPACE = 'inkdrop-prettier'
 const CONFIG_KEY_ON_SAVE = 'onSave'
 
+type BeforeSaveCallback = () => Promise<void> | void
+
 /**
  * Format the whole document in `view`, keeping the caret on the same character.
  * Resolves to `true` if the document was changed.
@@ -28,9 +30,8 @@ async function formatEditor(
     selection: { anchor: cursorOffset },
     scrollIntoView: true,
   })
-  // The core save reads the body from the store, which only picks up editor
-  // changes after a debounce; push it synchronously so an immediate save
-  // (or note switch) persists the formatted text.
+  // Make sure the store sees the new body right away (the core's own
+  // editor → store sync may lag), so a save that follows persists it.
   env.store.dispatch(actions.editingNote.update({ body: formatted }))
   env.store.dispatch(actions.editor.change(true))
   return true
@@ -65,35 +66,57 @@ class PrettierPlugin implements IInkdropPlugin {
       }
     }
 
-    // Set while we re-dispatch core:save-note to persist the formatted body,
-    // so the re-entrant call does not format (and re-save) again.
-    let resaving = false
+    // Format on Save works through the core's pre-save hook
+    // (`editor.beforeSaveCallback`, awaited by the `editor.save` thunk before it
+    // reads the note body). It is a single slot that the core's preview
+    // component also uses, so we wrap whatever is there and restore it on
+    // deactivate. Formatting only happens when the save was triggered by an
+    // explicit `core:save-note` (flag below), not on autosave or note switch.
+    let explicitSave = false
+    let wrapped: BeforeSaveCallback | undefined
+    let inner: BeforeSaveCallback | undefined
+
+    const install = () => {
+      const current = env.store.getState().editor?.beforeSaveCallback as BeforeSaveCallback | undefined
+      if (current === wrapped) return
+      inner = current
+      wrapped = async () => {
+        // Let the remaining `core:save-note` handlers run (they are dispatched
+        // synchronously, in unspecified order) before we read the flag.
+        await Promise.resolve()
+        const shouldFormat =
+          explicitSave && !!env.config.get<boolean>(`${CONFIG_NAME_SPACE}.${CONFIG_KEY_ON_SAVE}`)
+        explicitSave = false
+        await inner?.()
+        if (shouldFormat) await format()
+      }
+      env.store.dispatch(actions.editor.setBeforeSaveCallback(wrapped))
+    }
+
+    // The core re-sets the slot when the editor mounts; re-wrap whenever it changes.
+    install()
+    const unsubscribe = env.store.subscribe(install)
+    this.subscriptions.add({
+      dispose: () => {
+        unsubscribe()
+        if (env.store.getState().editor?.beforeSaveCallback === wrapped) {
+          env.store.dispatch(actions.editor.setBeforeSaveCallback(inner))
+        }
+      },
+    })
 
     this.subscriptions.add(
       env.commands.add(document.body, {
         'prettier:format': () => {
           void format()
         },
-      }),
-      // Second handler on the same element: runs alongside the core save.
-      // There is no pre-save hook in Inkdrop 6 and Prettier 3 is async, so the
-      // core save persists the unformatted body first. Once formatting has
-      // changed the editor we dispatch core:save-note once more so the
-      // formatted body is persisted too, instead of waiting for autosave
-      // (which a quick note switch can pre-empt).
-      env.commands.add(document.body, {
         'core:save-note': () => {
-          if (resaving) return
-          if (!env.config.get<boolean>(`${CONFIG_NAME_SPACE}.${CONFIG_KEY_ON_SAVE}`)) return
-          void format().then((changed) => {
-            if (!changed) return
-            resaving = true
-            try {
-              env.commands.dispatch(document.body, 'core:save-note')
-            } finally {
-              resaving = false
-            }
-          })
+          explicitSave = true
+          // If the core's save does not run (e.g. read-only note), don't let
+          // the flag leak into a later autosave.
+          setTimeout(() => {
+            explicitSave = false
+          }, 0)
         },
       }),
     )
