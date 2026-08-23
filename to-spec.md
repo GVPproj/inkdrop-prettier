@@ -1,6 +1,6 @@
 # Implementation plan: inkdrop-prettier for Inkdrop 6
 
-Status: agreed 2026-08-23. Steps 1, 2, 4, 5 done on branch `inkdrop-6`; step 3 (manual verification) pending; 6–7 not started.
+Status: agreed 2026-08-23. Steps 1, 2, 4, 5 done on branch `inkdrop-6`; step 3 done 2026-08-23 — all pass **except the persist test** (see Handoff); 6–7 not started.
 Vocabulary: see [CONTEXT.md](./CONTEXT.md).
 
 ## Goal
@@ -51,11 +51,11 @@ Environment already checked: Node 24.11, `ipm` 1.3.2, Inkdrop 6 installed.
 - [x] `ipm link --dev`, restart Inkdrop in dev mode. (Linked via manual symlink into `dev/packages`; `ipm link` needs an interactive access token.)
 
 ### 3. Manual verification (user runs in Inkdrop)
-- [ ] `prettier:format` on a note with a ragged table + a `*` list: table aligns, `*` becomes `-`, caret stays on the same character, viewport doesn't jump to top. (Mixed markers `*`/`+`/`-` are *separate* lists under CommonMark, so Prettier keeps them apart — not a bug.)
-- [ ] Cmd+S formats; typing normally (autosave) does not.
-- [ ] Persist test for decision 6: with the dispatch removed, format → Cmd+S → switch note → switch back → formatted text is what's stored. If not, restore the dispatch.
-- [ ] Dev console shows no CSP / `unsafe-eval` errors.
-- [ ] Toggle `onSave` off in preferences → Cmd+S no longer formats.
+- [x] `prettier:format` on a note with a ragged table + a `*` list: table aligns, `*` becomes `-`, caret stays on the same character, viewport doesn't jump to top. (Mixed markers `*`/`+`/`-` are *separate* lists under CommonMark, so Prettier keeps them apart — not a bug.)
+- [x] Cmd+S formats; typing normally (autosave) does not.
+- [ ] **FAILED** Persist test for decision 6: with the dispatch removed, format → Cmd+S → switch note → switch back → formatted text is what's stored. If not, restore the dispatch.
+- [x] Dev console shows no CSP / `unsafe-eval` errors.
+- [x] Toggle `onSave` off in preferences → Cmd+S no longer formats.
 
 ### 4. Tests and CI
 - [x] `src/format.test.ts` (node test runner or vitest, whichever the scaffold favours): table alignment, list normalisation, cursor offset preserved inside and after a reflowed region, empty document (Prettier returns cursor `-1` here; `formatMarkdown` clamps it). Also: `proseWrap` preserved.
@@ -72,6 +72,31 @@ Environment already checked: Node 24.11, `ipm` 1.3.2, Inkdrop 6 installed.
 - [ ] **User:** create API keys at my.inkdrop.app and run `ipm configure`.
 - [ ] `ipm publish --dry-run`, then `ipm publish`; `git push --follow-tags`.
 - [ ] Verify https://my.inkdrop.app/plugins/inkdrop-prettier and `ipm install inkdrop-prettier` on a clean Inkdrop.
+
+## Handoff (2026-08-23)
+
+Manual verification result: formatting, caret, viewport, CSP, onSave toggle all
+OK. **Persist test fails intermittently:** Cmd+S then switching notes
+*immediately* can lose the formatting; if the user makes any further edit after
+formatting, it persists. Diagnosis: `formatWithCursor` is async, so our
+`core:save-note` handler dispatches the CM6 change *after* the core save has
+already persisted the unformatted body; the change only reaches the store via
+autosave, which a fast note switch can pre-empt.
+
+Next step — fix decision 6 in `src/index.ts` by doing one of:
+1. After `view.dispatch(...)`, push the formatted body into the store
+   (`actions.editingNote.update({ body })` + `actions.editor.change(true)` from
+   the `inkdrop` module, as v1 did) and then re-dispatch `core:save-note` (guard
+   against recursion with a flag).
+2. Or, in the `core:save-note` handler, format first and dispatch a second
+   `core:save-note` once formatting completes, skipping the format on the
+   re-entry.
+Option 2 keeps the plugin off the Redux internals; try it first. Re-run the
+persist test after either. Then tick decision 6, ship steps 6–7.
+
+Also still open: the "Format on Save" handler runs in parallel with core save
+regardless; this is inherent to v6 (no pre-save hook) and the fix above only
+makes the *second* save carry the formatted body.
 
 ## Out of scope
 - Exposing `proseWrap` / `printWidth` as settings (noted for later).
