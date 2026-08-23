@@ -1,6 +1,6 @@
 # Implementation plan: inkdrop-prettier for Inkdrop 6
 
-Status: agreed 2026-08-23. Steps 1, 2, 4, 5 done on branch `inkdrop-6`; step 3 done 2026-08-23 — persist test failed, fix applied (see Handoff), **awaiting re-test**; 6–7 not started.
+Status: agreed 2026-08-23. Steps 1, 2, 4, 5 done on branch `inkdrop-6`; step 3 done 2026-08-23 (persist test passed after the pre-save-hook fix, see Handoff); 6–7 not started.
 Vocabulary: see [CONTEXT.md](./CONTEXT.md).
 
 ## Goal
@@ -30,7 +30,7 @@ github.com/inkdropapp/types, github.com/ejqs/inkdrop6-prettier (reference port).
 | 3 | Editor I/O is CM6 offsets: read `view.state.doc.toString()` and `view.state.selection.main.head`; write with `view.dispatch({ changes: {from: 0, to: doc.length, insert}, selection: {anchor}, scrollIntoView: true })`. Delete `pos2offset` / `offset2pos`. |
 | 4 | Format on Save = explicit `core:save-note` only. Implemented via the core's (undocumented) pre-save hook `actions.editor.setBeforeSaveCallback`, which the `editor.save` thunk awaits *before* reading the body. It is a single slot also used by the core preview, so we wrap the existing callback (re-wrapping via `store.subscribe` if the core resets it) and restore it on deactivate. A `core:save-note` handler sets a flag so the hook formats only on explicit saves, not on autosave / note switch. |
 | 5 | Prettier options: `parser: "markdown"`, `proseWrap: "preserve"` (hardcoded — could become a setting later), `tabWidth` from `editor.indentUnit`. Only plugin setting: `onSave` (boolean, default true). |
-| 6 | Keep the store dispatch (`actions.editingNote.update({ body })` + `actions.editor.change(true)`) after the CM6 change so the save thunk sees the formatted body immediately. No re-save needed now that formatting runs inside the pre-save hook (decision 4). **Persist test pending re-run.** |
+| 6 | Keep the store dispatch (`actions.editingNote.update({ body })` + `actions.editor.change(true)`) after the CM6 change so the save thunk sees the formatted body immediately. No re-save needed now that formatting runs inside the pre-save hook (decision 4). Persist test passed 2026-08-23. |
 | 7 | Small unit test on the pure format core; CI runs it on push. `release.yml` stays. Publishing is manual. |
 | 8 | Registry name `inkdrop-prettier`. README credits ejqs for the CM6 approach and notes: prefer `prettier` if it ever gets a v6 release. |
 
@@ -53,7 +53,7 @@ Environment already checked: Node 24.11, `ipm` 1.3.2, Inkdrop 6 installed.
 ### 3. Manual verification (user runs in Inkdrop)
 - [x] `prettier:format` on a note with a ragged table + a `*` list: table aligns, `*` becomes `-`, caret stays on the same character, viewport doesn't jump to top. (Mixed markers `*`/`+`/`-` are *separate* lists under CommonMark, so Prettier keeps them apart — not a bug.)
 - [x] Cmd+S formats; typing normally (autosave) does not.
-- [ ] Persist test for decision 6 (failed once; re-save fix applied): Cmd+S on an unformatted note → switch note *immediately* → switch back → formatted text is what's stored. Also check Cmd+S on an already-formatted note does not save twice / loop.
+- [x] Persist test for decision 6: edit → Cmd+S → switch note *immediately* → switch back → formatted text is what's stored. Passed after the pre-save-hook fix.
 - [x] Dev console shows no CSP / `unsafe-eval` errors.
 - [x] Toggle `onSave` off in preferences → Cmd+S no longer formats.
 
@@ -98,9 +98,7 @@ handler order doesn't matter). The formatted body is therefore what the core
 save writes; no second save. Caveat: this hook is not in `@inkdropapp/types`
 — note it in the README/PR as an internal API.
 
-Next: **user re-runs the persist test** (step 3) in Inkdrop — including:
-edit → Cmd+S → switch immediately; Cmd+S on a clean unformatted note; typing
-and autosave / note switch must *not* format; `onSave` off. Then ship 6–7.
+User confirmed the persist test passes 2026-08-23. Next: steps 6–7.
 
 Also still open: the "Format on Save" handler runs in parallel with core save
 regardless; this is inherent to v6 (no pre-save hook) and the fix above only
