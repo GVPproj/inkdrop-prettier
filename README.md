@@ -39,6 +39,9 @@ Run `prettier:format` when you save a note explicitly (Cmd+S /
 
 default: `true`
 
+Note: the setting key is `inkdrop-prettier.onSave`; a value set for the old
+`prettier.onSave` key is not carried over.
+
 ## Formatting options
 
 Prettier runs with `parser: "markdown"`, `proseWrap: "preserve"` and

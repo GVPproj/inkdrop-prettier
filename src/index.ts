@@ -12,6 +12,8 @@ async function formatEditor(view: EditorView, tabWidth: number): Promise<void> {
   const cursor = view.state.selection.main.head
   const { formatted, cursorOffset } = await formatMarkdown(before, cursor, tabWidth)
   if (formatted === before) return
+  // The user may have typed while Prettier ran; never overwrite newer text.
+  if (view.state.doc.toString() !== before) return
 
   view.dispatch({
     changes: { from: 0, to: view.state.doc.length, insert: formatted },
@@ -23,7 +25,7 @@ async function formatEditor(view: EditorView, tabWidth: number): Promise<void> {
 class PrettierPlugin implements IInkdropPlugin {
   config: Record<string, ConfigSchema> = {
     [CONFIG_KEY_ON_SAVE]: {
-      title: 'Format On Save',
+      title: 'Format on Save',
       description: 'Run Prettier when you save a note explicitly (core:save-note).',
       type: 'boolean',
       default: true,
@@ -55,6 +57,9 @@ class PrettierPlugin implements IInkdropPlugin {
         },
       }),
       // Second handler on the same element: runs alongside the core save.
+      // There is no pre-save hook in Inkdrop 6, so the core save persists the
+      // unformatted body first; the formatted text is picked up by the next
+      // autosave (see the persist test in to-spec.md).
       env.commands.add(document.body, {
         'core:save-note': () => {
           if (env.config.get<boolean>(`${CONFIG_NAME_SPACE}.${CONFIG_KEY_ON_SAVE}`)) {
