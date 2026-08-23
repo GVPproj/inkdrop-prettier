@@ -1,6 +1,6 @@
 # Implementation plan: inkdrop-prettier for Inkdrop 6
 
-Status: agreed 2026-08-23. Steps 1, 2, 4, 5 done on branch `inkdrop-6`; step 3 done 2026-08-23 — all pass **except the persist test** (see Handoff); 6–7 not started.
+Status: agreed 2026-08-23. Steps 1, 2, 4, 5 done on branch `inkdrop-6`; step 3 done 2026-08-23 — persist test failed, fix applied (see Handoff), **awaiting re-test**; 6–7 not started.
 Vocabulary: see [CONTEXT.md](./CONTEXT.md).
 
 ## Goal
@@ -30,7 +30,7 @@ github.com/inkdropapp/types, github.com/ejqs/inkdrop6-prettier (reference port).
 | 3 | Editor I/O is CM6 offsets: read `view.state.doc.toString()` and `view.state.selection.main.head`; write with `view.dispatch({ changes: {from: 0, to: doc.length, insert}, selection: {anchor}, scrollIntoView: true })`. Delete `pos2offset` / `offset2pos`. |
 | 4 | Format on Save = explicit `core:save-note` only, registered as a second handler on `document.body` (no pre-save hook exists in v6). |
 | 5 | Prettier options: `parser: "markdown"`, `proseWrap: "preserve"` (hardcoded — could become a setting later), `tabWidth` from `editor.indentUnit`. Only plugin setting: `onSave` (boolean, default true). |
-| 6 | Keep the `actions.editingNote.update` / `actions.editor.change` dispatch only if the persist test (step 3) shows it's needed. **Currently removed, unverified.** Note: Prettier 3 is async, so Cmd+S persists the unformatted body first and the formatted text relies on the next autosave — this is what the persist test checks. |
+| 6 | No Redux dispatch. Prettier 3 is async, so Cmd+S persists the unformatted body first; when formatting changes the editor, the `core:save-note` handler re-dispatches `core:save-note` once (guarded by a `resaving` flag) so the formatted body is persisted immediately rather than by the next autosave. **Implemented 2026-08-23, persist test pending re-run.** |
 | 7 | Small unit test on the pure format core; CI runs it on push. `release.yml` stays. Publishing is manual. |
 | 8 | Registry name `inkdrop-prettier`. README credits ejqs for the CM6 approach and notes: prefer `prettier` if it ever gets a v6 release. |
 
@@ -53,7 +53,7 @@ Environment already checked: Node 24.11, `ipm` 1.3.2, Inkdrop 6 installed.
 ### 3. Manual verification (user runs in Inkdrop)
 - [x] `prettier:format` on a note with a ragged table + a `*` list: table aligns, `*` becomes `-`, caret stays on the same character, viewport doesn't jump to top. (Mixed markers `*`/`+`/`-` are *separate* lists under CommonMark, so Prettier keeps them apart — not a bug.)
 - [x] Cmd+S formats; typing normally (autosave) does not.
-- [ ] **FAILED** Persist test for decision 6: with the dispatch removed, format → Cmd+S → switch note → switch back → formatted text is what's stored. If not, restore the dispatch.
+- [ ] Persist test for decision 6 (failed once; re-save fix applied): Cmd+S on an unformatted note → switch note *immediately* → switch back → formatted text is what's stored. Also check Cmd+S on an already-formatted note does not save twice / loop.
 - [x] Dev console shows no CSP / `unsafe-eval` errors.
 - [x] Toggle `onSave` off in preferences → Cmd+S no longer formats.
 
@@ -83,16 +83,15 @@ formatting, it persists. Diagnosis: `formatWithCursor` is async, so our
 already persisted the unformatted body; the change only reaches the store via
 autosave, which a fast note switch can pre-empt.
 
-Next step — fix decision 6 in `src/index.ts` by doing one of:
-1. After `view.dispatch(...)`, push the formatted body into the store
-   (`actions.editingNote.update({ body })` + `actions.editor.change(true)` from
-   the `inkdrop` module, as v1 did) and then re-dispatch `core:save-note` (guard
-   against recursion with a flag).
-2. Or, in the `core:save-note` handler, format first and dispatch a second
-   `core:save-note` once formatting completes, skipping the format on the
-   re-entry.
-Option 2 keeps the plugin off the Redux internals; try it first. Re-run the
-persist test after either. Then tick decision 6, ship steps 6–7.
+Fix applied 2026-08-23 (option 2, no Redux): `formatEditor` now returns
+whether it changed the doc; the `core:save-note` handler awaits the format and,
+if it changed anything, dispatches `core:save-note` again with a `resaving`
+flag so the re-entry skips formatting. Option 1 (`actions.editingNote.update`
++ `actions.editor.change`) remains the fallback if the re-test still fails —
+e.g. if the core save reads the body from the store before the CM6 change has
+propagated.
+
+Next: **user re-runs the persist test** (step 3) in Inkdrop, then ship 6–7.
 
 Also still open: the "Format on Save" handler runs in parallel with core save
 regardless; this is inherent to v6 (no pre-save hook) and the fix above only
